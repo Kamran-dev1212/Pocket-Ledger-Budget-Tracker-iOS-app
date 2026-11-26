@@ -3,7 +3,7 @@ import SwiftUI
 import CloudKit
 
 struct GroupDetailView: View {
-
+    
     let group: SharedGroup
     @Environment(\.dismiss) private var dismiss
     // MARK: - Sheets
@@ -43,6 +43,12 @@ struct GroupDetailView: View {
 
     @State private var errorMessage = ""
     @State private var showError = false
+    // MARK: - Settlement State
+
+    @State private var isSettling = false
+    @State private var paymentToSettle: SettlementPayment?
+    @State private var showPaymentConfirmation = false
+    @State private var showPaymentSelection = false
 
     @AppStorage("selectedCurrency")
     private var currency: String = "USD"
@@ -223,6 +229,55 @@ struct GroupDetailView: View {
 
             Text(
                 "This removes the record for everyone in the group and recalculates the balances."
+            )
+
+        }
+        .confirmationDialog(
+            "Select Payment",
+            isPresented: $showPaymentSelection,
+            titleVisibility: .visible
+        ) {
+            ForEach(payments.indices, id: \.self) { index in
+
+                let payment = payments[index]
+
+                if currentUserIDs.contains(payment.fromID) ||
+                    currentUserIDs.contains(payment.toID) {
+
+                    Button(
+                        "\(payment.fromName) → \(payment.toName): \(formatted(payment.amount))"
+                    ) {
+                        paymentToSettle = payment
+                        showPaymentConfirmation = true
+                    }
+                }
+            }
+
+            Button("Cancel", role: .cancel) {}
+
+        } message: {
+            Text("Select the repayment you want to record.")
+        }
+        .alert(
+            "Confirm Payment",
+            isPresented: $showPaymentConfirmation,
+            presenting: paymentToSettle
+        ) { payment in
+        
+            Button("Confirm Payment") {
+                Task {
+                    await settle(payment)
+                }
+            }
+
+            Button("Cancel", role: .cancel) {
+                paymentToSettle = nil
+            }
+
+        } message: { payment in
+
+            Text(
+                "Confirm that \(payment.fromName) has already paid \(formatted(payment.amount)) to \(payment.toName). This records a repayment, not a new expense."
             )
 
         }
@@ -464,14 +519,24 @@ struct GroupDetailView: View {
 
             }
 
-            NavigationLink {
+            Button {
 
-                SettleUpView(group: group)
+                let myPayments = payments.filter {
+                    currentUserIDs.contains($0.fromID) ||
+                    currentUserIDs.contains($0.toID)
+                }
+
+                if myPayments.count == 1 {
+                    paymentToSettle = myPayments[0]
+                    showPaymentConfirmation = true
+                } else {
+                    showPaymentSelection = true
+                }
 
             } label: {
 
                 Label(
-                    "Settle Up",
+                    "Record Payment",
                     systemImage: "arrow.left.arrow.right"
                 )
                 .font(.system(size: 14, weight: .semibold))
@@ -484,8 +549,16 @@ struct GroupDetailView: View {
                 )
 
             }
-
+            .disabled(
+                isSettling ||
+                isLoading ||
+                !payments.contains {
+                    currentUserIDs.contains($0.fromID) ||
+                    currentUserIDs.contains($0.toID)
+                }
+            )
         }
+        
         .buttonStyle(.plain)
 
     }
@@ -870,7 +943,37 @@ struct GroupDetailView: View {
         }
 
     }
+    // MARK: - Record Settlement
 
+    @MainActor
+    private func settle(_ payment: SettlementPayment) async {
+
+        guard !isSettling else { return }
+
+        isSettling = true
+        paymentToSettle = nil
+
+        defer {
+            isSettling = false
+        }
+
+        do {
+
+            let saved = try await GroupSharingManager.shared
+                .recordSettlement(
+                    payment,
+                    in: group
+                )
+
+            apply(saved)
+
+        } catch {
+
+            errorMessage = CloudKitMessage.message(for: error)
+            showError = true
+
+        }
+    }
     // MARK: - Delete Expense
 
     private func delete(
