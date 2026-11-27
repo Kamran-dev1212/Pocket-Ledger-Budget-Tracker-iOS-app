@@ -73,8 +73,11 @@ struct PaywallView: View {
             .task(id: subscriptionManager.products.count) {
 
                 // Only advertise a trial the user can actually get.
-                if let sub = subscriptionManager.monthlyProduct?.subscription {
+                if let sub = subscriptionManager.monthlyProduct?.subscription
+                    ?? subscriptionManager.yearlyProduct?.subscription {
                     isTrialEligible = await sub.isEligibleForIntroOffer
+                } else {
+                    isTrialEligible = false
                 }
 
             }
@@ -184,8 +187,10 @@ struct PaywallView: View {
 
                 planOption(
                     product: yearly,
-                    badge: "Best value",
-                    subtitle: "\(yearly.displayPrice)/year"
+                    badge: trialText(for: yearly) ?? "Best value",
+                    subtitle: trialText(for: yearly) == nil
+                        ? "\(yearly.displayPrice)/year"
+                        : "then \(yearly.displayPrice)/year"
                 )
 
             }
@@ -346,15 +351,16 @@ struct PaywallView: View {
     }
 
     private var buttonTitle: String {
+        guard let product = subscriptionManager.products.first(
+            where: { $0.id == selectedProductID }
+        ) else {
+            return "Subscribe Now"
+        }
 
-        guard let product = subscriptionManager.products.first(where: { $0.id == selectedProductID }),
-              trialText(for: product) != nil
-        else { return "Subscribe" }
-
-        return "Start Free Trial"
-
+        return trialText(for: product) != nil
+            ? "Start Free Trial"
+            : "Subscribe Now"
     }
-
     private var footer: some View {
 
         VStack(spacing: 8) {
